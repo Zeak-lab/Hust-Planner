@@ -58,11 +58,117 @@ document.getElementById('btnShowQr').addEventListener('click', openQrModal);
 
 const LS_STATE_KEY = 'hust_planner_state_v2';
 const LS_QUEUE_KEY = 'hust_planner_queue_v2';
+const LS_DEVICE_KEY = 'hust_planner_device_id';
+const LS_SEEN_EVENT_KEY = 'hust_planner_seen_event';
+const MY_DEVICE_ID = (() => {
+  try {
+    let id = localStorage.getItem(LS_DEVICE_KEY);
+    if (!id) {
+      id = 'dev_' + Math.random().toString(36).slice(2, 10);
+      localStorage.setItem(LS_DEVICE_KEY, id);
+    }
+    return id;
+  } catch (e) { return 'dev_' + Date.now(); }
+})();
+let swReg = null;
 let isOnline = true;
 let flushingQueue = false;
 let cloudClient = null;
 const CLOUD_CFG = window.HUST_CLOUD_CONFIG || {};
 const IS_CLOUD_MODE = Boolean(CLOUD_CFG.supabaseUrl && CLOUD_CFG.supabaseKey && window.supabase);
+
+function playNotifyChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.36);
+  } catch (e) {}
+}
+
+function updateNotifyButton() {
+  const btn = document.getElementById('btnNotify');
+  if (!btn) return;
+  if (!('Notification' in window)) {
+    btn.textContent = '🔕';
+    btn.title = 'Trên iPhone: hãy mở HUST Planner từ icon Màn hình chính để bật thông báo';
+    return;
+  }
+  if (Notification.permission === 'granted') {
+    btn.textContent = '🔔 Bật';
+    btn.style.background = 'var(--sage-soft)';
+    btn.style.color = 'var(--sage)';
+    btn.style.borderColor = 'transparent';
+    btn.title = 'Thông báo đang bật — bấm để gửi thử';
+  } else if (Notification.permission === 'denied') {
+    btn.textContent = '🔕 Bị chặn';
+    btn.title = 'Bạn đã chặn thông báo trong Cài đặt trình duyệt/iPhone';
+  } else {
+    btn.textContent = '🔔 Thông báo';
+    btn.title = 'Bấm để bật thông báo khi có task mới';
+  }
+}
+
+async function showSystemNotification(title, body) {
+  playNotifyChime();
+  showToast(`🔔 ${title}: ${body}`);
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const reg = swReg || (await navigator.serviceWorker?.getRegistration?.());
+    if (reg && reg.showNotification) {
+      await reg.showNotification(title, {
+        body,
+        icon: './icon-180.png',
+        badge: './icon-180.png',
+        tag: 'hust-task-' + Date.now()
+      });
+    } else {
+      new Notification(title, { body, icon: './icon-180.png' });
+    }
+  } catch (e) {}
+}
+
+function handleIncomingEvent(incomingState) {
+  const ev = incomingState?.lastEvent;
+  if (!ev || !ev.id) return;
+  if (ev.deviceId === MY_DEVICE_ID) return;
+  const lastSeen = localStorage.getItem(LS_SEEN_EVENT_KEY);
+  if (lastSeen === ev.id) return;
+  try { localStorage.setItem(LS_SEEN_EVENT_KEY, ev.id); } catch (e) {}
+  // Only alert for recent events (within last 5 minutes)
+  if (ev.ts && Date.now() - ev.ts > 5 * 60 * 1000) return;
+  const dayLabel = ev.date ? `${ev.date.slice(8)}/${ev.date.slice(5, 7)}` : '';
+  const heading = ev.kind === 'block' ? `Ca học mới (${dayLabel})` : `Việc cần làm mới (${dayLabel})`;
+  showSystemNotification(heading, ev.title || 'Bạn vừa có task mới trong HUST Planner');
+}
+
+document.getElementById('btnNotify')?.addEventListener('click', async () => {
+  if (!('Notification' in window)) {
+    showToast('Trên iPhone: hãy mở HUST Planner từ icon Màn hình chính (PWA) để bật thông báo!');
+    return;
+  }
+  if (Notification.permission === 'granted') {
+    showSystemNotification('HUST Planner', 'Thông báo task mới đang hoạt động bình thường!');
+    return;
+  }
+  const perm = await Notification.requestPermission();
+  updateNotifyButton();
+  if (perm === 'granted') {
+    showSystemNotification('HUST Planner', 'Đã bật thông báo! Khi thêm task từ máy tính, điện thoại sẽ báo ngay.');
+  } else {
+    showToast('Bạn chưa cấp quyền thông báo (có thể bật lại trong Cài đặt iPhone → Thông báo → HUST Planner).');
+  }
+});
 
 function saveLocalState() {
   if (!appState) return;
@@ -238,6 +344,14 @@ function applyLocalMutation(url, body) {
       title: body.title,
       done: false
     });
+    appState.lastEvent = {
+      id: 'ev_' + Date.now(),
+      deviceId: MY_DEVICE_ID,
+      kind: 'block',
+      title: `${body.time || ''} · ${body.title}`.trim(),
+      date: body.date,
+      ts: Date.now()
+    };
     recomputeLocalProgress();
   } else if (url === '/api/rebalance') {
     msg = runLocalRebalance(body.fromDate);
@@ -249,6 +363,14 @@ function applyLocalMutation(url, body) {
       tag: body.tag || 'Tự thêm',
       done: false
     });
+    appState.lastEvent = {
+      id: 'ev_' + Date.now(),
+      deviceId: MY_DEVICE_ID,
+      kind: 'todo',
+      title: body.text,
+      date: body.date,
+      ts: Date.now()
+    };
   } else if (url === '/api/todo/toggle') {
     const t = (appState.todos[body.date] || []).find(x => x.id === body.id);
     if (t) t.done = !t.done;
@@ -1221,10 +1343,11 @@ function render() {
 // Register Service Worker for Offline iPhone usage when PC is turned off
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js').then((reg) => { swReg = reg; }).catch(() => {});
   });
 }
 
+updateNotifyButton();
 window.addEventListener('online', () => flushOfflineQueue());
 
 // Cloud Realtime Bootstrap (Supabase 24/7)
@@ -1267,6 +1390,7 @@ async function initCloud() {
           appState = payload.new.state;
           saveLocalState();
           render();
+          handleIncomingEvent(appState);
         }
       })
       .subscribe();
