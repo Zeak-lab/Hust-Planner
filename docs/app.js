@@ -1307,6 +1307,28 @@ window.startFocusOn = async (subjectId, taskTitle) => {
   render();
 };
 
+// Scheduled time-based reminder for today's study blocks (checks every 15s)
+const alertedBlocks = new Set();
+setInterval(() => {
+  if (!appState?.studyBlocks) return;
+  const now = new Date();
+  const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const list = appState.studyBlocks[iso] || [];
+  for (const b of list) {
+    if (b.done) continue;
+    const m = String(b.time || '').match(/^(\d{1,2}):(\d{2})/);
+    if (!m) continue;
+    const startStr = `${m[1].padStart(2, '0')}:${m[2]}`;
+    const alertKey = `${iso}_${b.id}_${startStr}`;
+    if (startStr === hhmm && !alertedBlocks.has(alertKey)) {
+      alertedBlocks.add(alertKey);
+      const s = getSubject(b.subjectId);
+      showSystemNotification(`⏰ Đến giờ học (${startStr})`, `${s.shortName}: ${b.title}`);
+    }
+  }
+}, 15000);
+
 // Live 1-second tick for Pomodoro display
 setInterval(() => {
   if (!appState?.pomodoro?.running) return;
