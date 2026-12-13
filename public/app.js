@@ -470,9 +470,25 @@ function daysUntil(targetIso) {
   return Math.round((tgt - ref) / (24 * 60 * 60 * 1000));
 }
 
+const IS_LOCAL_HOST = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname);
+
 function localFileUrl(p) {
-  return `/api/local-file?path=${encodeURIComponent(p)}`;
+  if (/^https?:\/\//i.test(p)) return p;
+  if (IS_LOCAL_HOST) return `/api/local-file?path=${encodeURIComponent(p)}`;
+  return '#';
 }
+
+window.handleLocalFileClick = (event, encodedPath) => {
+  const filePath = decodeURIComponent(encodedPath);
+  if (/^https?:\/\//i.test(filePath) || IS_LOCAL_HOST) return true;
+  event.preventDefault();
+  const fileName = filePath.split(/[\\/]/).pop();
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(filePath).catch(() => {});
+  }
+  showToast(`📄 "${fileName}" nằm ở ổ đĩa máy tính (${filePath}). Đã copy đường dẫn — hãy mở web trên localhost:3456 hoặc dùng nút 🌐 bên cạnh!`);
+  return false;
+};
 
 // WebSocket Connection
 function connectWS() {
@@ -751,7 +767,7 @@ function renderCalendarView() {
                       </div>
                       <div style="font-size:13.5px; font-weight:600; margin-top:3px; ${b.done ? 'text-decoration:line-through; opacity:0.55;' : ''}">${esc(b.title)}</div>
                       <div style="margin-top:7px; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
-                        ${b.file ? `<a class="btn btn-sm" href="${localFileUrl(b.file)}" target="_blank" style="padding:3px 8px; font-size:11px;">📄 Mở tài liệu</a>` : ''}
+                        ${b.file ? `<a class="btn btn-sm" href="${localFileUrl(b.file)}" target="_blank" onclick="return handleLocalFileClick(event, '${encodeURIComponent(b.file)}')" style="padding:3px 8px; font-size:11px;">📄 Mở tài liệu</a>` : ''}
                         ${b.webUrl ? `<a class="btn btn-sm" href="${esc(b.webUrl)}" target="_blank" style="padding:3px 8px; font-size:11px; color:var(--navy);">🌐 ${esc(b.webLabel || 'Mở web')}</a>` : ''}
                         ${b.subjectId === 'triet' ? `<button class="btn btn-sm btn-sage" onclick="switchTab('triet')" style="padding:3px 9px; font-size:11px;">🃏 Vào học Triết</button>` : ''}
                         <button class="btn btn-sm" onclick="startFocusOn('${b.subjectId}','${esc(b.title)}')" style="padding:3px 8px; font-size:11px;">◎ Focus</button>
@@ -1137,7 +1153,7 @@ function renderSubjectsView() {
               <div style="font-size:11px; font-weight:700; color:var(--muted); margin-bottom:6px;">TÀI LIỆU CỤC BỘ (MỞ TRỰC TIẾP)</div>
               <div style="display:flex; flex-wrap:wrap; gap:6px;">
                 ${(s.localFiles || []).map(f => `
-                  <a class="btn btn-sm" href="${localFileUrl(f.path)}" target="_blank" style="font-size:11.5px; padding:4px 9px;">📄 ${esc(f.label)}</a>
+                  <a class="btn btn-sm" href="${localFileUrl(f.path)}" target="_blank" onclick="return handleLocalFileClick(event, '${encodeURIComponent(f.path)}')" style="font-size:11.5px; padding:4px 9px;">📄 ${esc(f.label)}</a>
                 `).join('')}
               </div>
             </div>

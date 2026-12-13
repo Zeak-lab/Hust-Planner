@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hust-planner-v5';
+const CACHE_NAME = 'hust-planner-v6';
 const SHELL_ASSETS = [
   './',
   './index.html',
