@@ -3,11 +3,38 @@ let networkInfo = null;
 let connectedDevices = 1;
 let ws = null;
 
-// UI State
+function getTodayIso() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+// UI State (automatically initialized to real current local date)
 let activeTab = 'calendar'; // calendar | todo | triet | subjects | focus
-let selectedDate = '2026-12-12';
-let calYear = 2026;
-let calMonth = 12; // 12 (Dec 2026) or 1 (Jan 2027)
+let lastAutoToday = getTodayIso();
+let selectedDate = lastAutoToday;
+let calYear = Number(lastAutoToday.slice(0, 4));
+let calMonth = Number(lastAutoToday.slice(5, 7));
+
+function syncToCurrentDayIfChanged(force = false) {
+  const today = getTodayIso();
+  if (force || today !== lastAutoToday) {
+    lastAutoToday = today;
+    selectedDate = today;
+    calYear = Number(today.slice(0, 4));
+    calMonth = Number(today.slice(5, 7));
+    if (appState) render();
+  }
+}
+
+window.goToToday = () => {
+  syncToCurrentDayIfChanged(true);
+  showToast(`Đã chuyển về hôm nay (${selectedDate.slice(8)}/${selectedDate.slice(5, 7)})`);
+};
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') syncToCurrentDayIfChanged(false);
+});
+setInterval(() => syncToCurrentDayIfChanged(false), 60000);
 
 // Triết UI State
 let trietSubMode = 'flashcard'; // flashcard | layers
@@ -463,9 +490,7 @@ function formatDateVi(iso) {
 }
 
 function daysUntil(targetIso) {
-  const base = new Date('2026-12-12T00:00:00');
-  const now = new Date();
-  const ref = now > base ? new Date(now.getFullYear(), now.getMonth(), now.getDate()) : base;
+  const ref = new Date(getTodayIso() + 'T00:00:00');
   const tgt = new Date(targetIso + 'T00:00:00');
   return Math.round((tgt - ref) / (24 * 60 * 60 * 1000));
 }
@@ -666,11 +691,12 @@ function renderCalendarView() {
 
         <!-- Calendar Card -->
         <div class="card">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
             <div class="font-serif" style="font-size:17px; font-weight:700;">
-              ${calMonth === 12 ? 'Tháng 12 / 2026 (Ôn tập & GK Signal)' : 'Tháng 1 / 2027 (Lịch thi Cuối kì)'}
+              ${calMonth === 12 ? 'Tháng 12 / 2026 (Ôn tập & GK Signal)' : calMonth === 1 ? 'Tháng 1 / 2027 (Lịch thi Cuối kì)' : `Tháng ${calMonth} / ${calYear}`}
             </div>
-            <div style="display:flex; gap:6px;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn btn-sm" onclick="goToToday()" style="color:var(--sage); border-color:var(--sage);">Hôm nay</button>
               <button class="btn btn-sm ${calMonth === 12 ? 'btn-ink' : ''}" onclick="setCalMonth(2026, 12)">Thg 12</button>
               <button class="btn btn-sm ${calMonth === 1 ? 'btn-accent' : ''}" onclick="setCalMonth(2027, 1)">Thg 1 (Thi)</button>
             </div>
@@ -685,7 +711,7 @@ function renderCalendarView() {
               const ex = appState.exams.find(e => e.date === c.iso);
               const blks = appState.studyBlocks[c.iso] || [];
               const isSel = c.iso === selectedDate;
-              const isToday = c.iso === '2026-12-12';
+              const isToday = c.iso === getTodayIso();
               return `
                 <div class="cal-cell ${isSel ? 'selected' : ''} ${ex ? 'has-exam' : ''}" onclick="selectDate('${c.iso}')">
                   <div style="display:flex; justify-content:space-between; align-items:center;">
